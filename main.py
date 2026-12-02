@@ -1,74 +1,91 @@
-"""Funniest One-Line Programmer Horoscope -- v2 entry by @wantorieta15 (Akun 2).
+"""Funniest One-Line Programmer Horoscope -- Akun 2 v2 entry (reviser rewrite).
 
-The entry line is assembled from named fragments and checked (length +
-SHA-256 digest) before it is written to ``$MAKEFUN_OUTPUT_DIR/entry.txt``
-(default ``/output/entry.txt``). Pure Python standard library: no network,
-no secrets, no third-party dependencies.
-
-v2 differs from v1 (Scorpio / Friday deploy / on-call teammate) in sign,
-angle and punchline: Virgo, a code-review forecast, and the twist that the
-approving reviewer wrote the bug being fixed.
+Reviser rewrite of the builder's ``main.py``: same entry bytes, different
+code shape. The line is no longer assembled from four flat constants by a
+``%`` format string; it is rendered from a labelled fragment table by a
+small loop, and the checks (length, single line, digest) live in one
+validator instead of two helpers. Behaviour is unchanged: the program
+writes exactly one line plus a trailing newline to
+``$MAKEFUN_OUTPUT_DIR/entry.txt`` (default ``/output/entry.txt``) and
+refuses to write anything else. Standard library only.
 """
 
 import hashlib
 import os
 
-# --- Named fragments of the entry line -------------------------------------
-SIGN = "Virgo"
-FORECAST = "Mercury promises your pull request will be approved today"
-EM_DASH = "\u2014"
-PUNCHLINE = "by the reviewer who wrote the bug you are fixing."
-
-# Digest of the exact bytes written (line + trailing newline), pinned so a
-# silent change to any fragment fails loudly instead of submitting wrong text.
+# Pinned digest of the exact bytes written (line + trailing newline).
+# Any change to a fragment below makes the validator fail loudly.
 EXPECTED_SHA256 = "c433ffb8fd0c245c7f32031118dd1e1827ff9f6fb6d2dcec194b3a512726ceae"
-MAX_CHARS = 159
+CHAR_LIMIT = 159
+OUTPUT_ENV = "MAKEFUN_OUTPUT_DIR"
+DEFAULT_OUTPUT_DIR = "/output"
+
+# Labelled fragments, in order. The renderer treats the "sign" fragment
+# specially (it takes the colon); every other fragment is joined with a
+# single space, so the rendered line is exactly:
+# Virgo: Mercury promises your pull request will be approved today -- by the
+# reviewer who wrote the bug you are fixing.  (the "--" here stands for the
+# single em-dash character U+2014 used in the "dash" fragment below)
+FRAGMENTS = [
+    ("sign", "Virgo"),
+    ("forecast", "Mercury promises your pull request will be approved today"),
+    ("dash", "\u2014"),
+    ("punchline", "by the reviewer who wrote the bug you are fixing."),
+]
 
 
-def assemble():
-    """Build the one-line horoscope from its named fragments."""
-    return "%s: %s %s %s" % (SIGN, FORECAST, EM_DASH, PUNCHLINE)
+def build_line(table):
+    """Render the entry line from the labelled fragment table."""
+    rendered = []
+    for label, text in table:
+        if label == "sign":
+            rendered.append(text + ":")
+        else:
+            rendered.append(text)
+    return " ".join(rendered)
 
 
-def validate_length(text):
-    """The gate wants UTF-8 text of 1 to 159 characters, a single line."""
-    if not 1 <= len(text) <= MAX_CHARS:
-        raise ValueError("entry must be 1-159 characters, got %d" % len(text))
-    if "\n" in text or "\r" in text:
+def digest_of(line):
+    """SHA-256 hex digest of the bytes that will be written (line + newline)."""
+    return hashlib.sha256((line + "\n").encode("utf-8")).hexdigest()
+
+
+def check_entry(line):
+    """One validator for every gate: length, single line, digest."""
+    if not 1 <= len(line) <= CHAR_LIMIT:
+        raise ValueError(
+            "entry must be 1-%d characters, got %d" % (CHAR_LIMIT, len(line))
+        )
+    if "\n" in line or "\r" in line:
         raise ValueError("entry must be a single line")
-    if not text.strip():
+    if not line.strip():
         raise ValueError("entry must not be only whitespace")
-    return text
-
-
-def verify_digest(text):
-    """The written bytes (line + newline) must match the pinned digest."""
-    digest = hashlib.sha256((text + "\n").encode("utf-8")).hexdigest()
+    digest = digest_of(line)
     if digest != EXPECTED_SHA256:
         raise ValueError("entry digest mismatch: got %s" % digest)
-    return digest
+    return line
 
 
-def resolve_output_dir():
+def output_dir():
     """Output directory from the environment, defaulting to /output."""
-    return os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
+    return os.getenv(OUTPUT_ENV, DEFAULT_OUTPUT_DIR)
 
 
-def write_entry(directory, text):
-    """Write the validated line (plus trailing newline) to entry.txt."""
+def save_line(directory, line):
+    """Write the validated line plus trailing newline, mode 0644."""
     os.makedirs(directory, exist_ok=True)
     path = os.path.join(directory, "entry.txt")
     with open(path, "w", encoding="utf-8") as handle:
-        handle.write(text + "\n")
+        handle.write(line + "\n")
     os.chmod(path, 0o644)
     return path
 
 
-def main():
-    text = validate_length(assemble())
-    verify_digest(text)
-    write_entry(resolve_output_dir(), text)
+def run():
+    """Build, validate, then write the entry; return process exit code."""
+    save_line(output_dir(), check_entry(build_line(FRAGMENTS)))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(run())
